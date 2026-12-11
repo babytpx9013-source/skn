@@ -1,0 +1,23 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Organized strictly by department and IST date:
+    // production_reports/{department}/{istDate}/{fileName}
+    match /production_reports/{department}/{istDate}/{fileName} {
+      allow read: if request.auth != null &&
+                     department in ['PEELING', 'DRYER', 'PRESS', 'FINISHING'];
+      // Immutable create-only: prevent overwriting or unauthorized deletion of historical photos
+      allow create: if request.auth != null &&
+                       department in ['PEELING', 'DRYER', 'PRESS', 'FINISHING'] &&
+                       istDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+                       request.resource.size > 0 &&
+                       request.resource.size <= 5 * 1024 * 1024 &&
+                       request.resource.contentType.matches('image/.*');
+      allow update, delete: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "SKN LIVE",
+  "description": "SKN PLY & BOARDS live factory floor operations, department tracking, owner instructions, and emergency alert system.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

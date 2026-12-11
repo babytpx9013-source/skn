@@ -1,0 +1,411 @@
+{
+  "entities": {
+    "FactoryMeta": {
+      "title": "FactoryMeta",
+      "description": "Factory-level configuration and authorized member UID directory.",
+      "type": "object",
+      "properties": {
+        "factoryName": { "type": "string" },
+        "adminAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "legacyOwnersPurged": { "type": "boolean" },
+        "allowSelfRegistration": { "type": "boolean" },
+        "maxLoginAttempts": { "type": "integer" },
+        "lockoutSeconds": { "type": "integer" },
+        "shiftNotice": { "type": "string" },
+        "reportRetentionDays": { "type": "integer" },
+        "autoArchiveEnabled": { "type": "boolean" },
+        "lastAutoArchiveIstDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["factoryName", "adminAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AccessCode": {
+      "title": "AccessCode",
+      "description": "Server-only salted SHA-256 hash of Owner or Admin access code (client read disabled).",
+      "type": "object",
+      "properties": {
+        "codeId": { "type": "string", "enum": ["owner", "admin"] },
+        "codeHash": { "type": "string" },
+        "salt": { "type": "string" },
+        "updatedBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeId", "codeHash", "salt", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "AccessCodeSalt": {
+      "title": "AccessCodeSalt",
+      "description": "Public salt metadata allowing clients to compute proof hashes without reading secret code hashes.",
+      "type": "object",
+      "properties": {
+        "codeId": { "type": "string", "enum": ["owner", "admin"] },
+        "salt": { "type": "string" },
+        "configured": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["codeId", "salt", "configured", "createdAt", "updatedAt"]
+    },
+    "RoleSession": {
+      "title": "RoleSession",
+      "description": "Backend-verified active role session keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "grantedRole": { "type": "string", "enum": ["OWNER", "ADMIN", "EMPLOYEE"] },
+        "displayName": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "submittedHash": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "grantedRole", "displayName", "createdAt", "updatedAt"]
+    },
+    "AuthRateLimit": {
+      "title": "AuthRateLimit",
+      "description": "Persisted login attempt counter and temporary lockout timestamp.",
+      "type": "object",
+      "properties": {
+        "rateId": { "type": "string" },
+        "failedAttempts": { "type": "integer" },
+        "lockedUntilEpochMs": { "type": "integer" },
+        "ownerAuthUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["rateId", "failedAttempts", "lockedUntilEpochMs", "ownerAuthUid", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security and operational audit trail.",
+      "type": "object",
+      "properties": {
+        "actionType": { "type": "string" },
+        "actorName": { "type": "string" },
+        "actorRole": { "type": "string" },
+        "targetName": { "type": "string" },
+        "details": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actionType", "actorName", "actorRole", "targetName", "details", "istDate", "istTime", "ownerAuthUid", "memberUids", "createdAt"]
+    },
+    "EmployeePublic": {
+      "title": "EmployeePublic",
+      "description": "Non-PII staff, supervisor, and manager roster profile with approval and termination state.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string" },
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING", "MANAGEMENT"] },
+        "role": { "type": "string", "enum": ["STAFF", "SUPERVISOR", "MANAGER"] },
+        "active": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "SUSPENDED", "DEACTIVATED", "TERMINATED"] },
+        "terminationReason": { "type": "string" },
+        "terminatedBy": { "type": "string" },
+        "terminatedAtIst": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "department", "role", "active", "approvalStatus", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "EmployeePrivate": {
+      "title": "EmployeePrivate",
+      "description": "PII-isolated employee contact record storing registered mobile number.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "mobileNumber", "ownerAuthUid", "createdAt", "updatedAt"]
+    },
+    "EmployeeCredential": {
+      "title": "EmployeeCredential",
+      "description": "Salted PBKDF2 password verification record keyed by SHA-256 hash of mobile number.",
+      "type": "object",
+      "properties": {
+        "employeeId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING", "MANAGEMENT"] },
+        "role": { "type": "string", "enum": ["STAFF", "SUPERVISOR", "MANAGER"] },
+        "active": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED", "SUSPENDED", "DEACTIVATED", "TERMINATED"] },
+        "passwordHash": { "type": "string" },
+        "passwordSalt": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeId", "fullName", "department", "role", "active", "approvalStatus", "passwordHash", "passwordSalt", "ownerAuthUid", "createdAt", "updatedAt"]
+    },
+    "WorkJob": {
+      "title": "WorkJob",
+      "description": "Live running and completed department work record with IST timing.",
+      "type": "object",
+      "properties": {
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING"] },
+        "workTitle": { "type": "string" },
+        "notes": { "type": "string" },
+        "supervisorName": { "type": "string" },
+        "staffWorking": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "status": { "type": "string", "enum": ["RUNNING", "COMPLETED"] },
+        "istDate": { "type": "string" },
+        "startTimeIst": { "type": "string" },
+        "endTimeIst": { "type": "string" },
+        "startEpochMs": { "type": "integer" },
+        "endEpochMs": { "type": "integer" },
+        "durationMinutes": { "type": "integer" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["department", "workTitle", "supervisorName", "staffWorking", "employeeId", "employeeName", "status", "istDate", "startTimeIst", "startEpochMs", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "DepartmentUpdate": {
+      "title": "DepartmentUpdate",
+      "description": "Real-time floor update, problem report, notice, or media update.",
+      "type": "object",
+      "properties": {
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING"] },
+        "category": { "type": "string", "enum": ["WORK_UPDATE", "MACHINE_PROBLEM", "PRODUCTION_PROBLEM", "MANPOWER_SHORTAGE", "MATERIAL_SHORTAGE", "IMPORTANT_NOTICE", "MEDIA_DOCUMENT"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "employeeRole": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "attachmentId": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "attachmentType": { "type": "string" },
+        "attachmentSizeBytes": { "type": "integer" },
+        "cloudHosted": { "type": "boolean" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["department", "category", "title", "description", "employeeId", "employeeName", "employeeRole", "istDate", "istTime", "cloudHosted", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Instruction": {
+      "title": "Instruction",
+      "description": "Direct instruction from Owner or Manager to a department with acknowledgement tracking.",
+      "type": "object",
+      "properties": {
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING"] },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string" },
+        "title": { "type": "string" },
+        "details": { "type": "string" },
+        "priority": { "type": "string", "enum": ["NORMAL", "HIGH", "URGENT"] },
+        "status": { "type": "string", "enum": ["PENDING", "RECEIVED", "IN_PROGRESS", "COMPLETED"] },
+        "acknowledgedBy": { "type": "string" },
+        "acknowledgedAtIst": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["department", "senderId", "senderName", "senderRole", "title", "details", "priority", "status", "istDate", "istTime", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "FactoryDocument": {
+      "title": "FactoryDocument",
+      "description": "Uploaded photo, video metadata, PDF, or factory report index.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "docCategory": { "type": "string", "enum": ["PHOTO", "VIDEO", "PDF_DOCUMENT", "PRODUCTION_REPORT", "MACHINE_MAINTENANCE", "OTHER"] },
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING", "MANAGEMENT"] },
+        "uploaderId": { "type": "string" },
+        "uploaderName": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "attachmentId": { "type": "string" },
+        "cloudHosted": { "type": "boolean" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "notes": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "docCategory", "department", "uploaderId", "uploaderName", "fileName", "mimeType", "sizeBytes", "cloudHosted", "istDate", "istTime", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "AttachmentBlob": {
+      "title": "AttachmentBlob",
+      "description": "Cloud-synced compressed photo or small PDF payload.",
+      "type": "object",
+      "properties": {
+        "department": { "type": "string" },
+        "uploaderId": { "type": "string" },
+        "uploaderName": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "base64Data": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["department", "uploaderId", "uploaderName", "fileName", "mimeType", "sizeBytes", "base64Data", "istDate", "istTime", "ownerAuthUid", "memberUids", "createdAt"]
+    },
+    "FactoryNotification": {
+      "title": "FactoryNotification",
+      "description": "Real-time notification event for jobs, updates, instructions, documents, and emergencies.",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string", "enum": ["JOB_STARTED", "JOB_COMPLETED", "SUPERVISOR_UPDATE", "OWNER_INSTRUCTION", "MACHINE_PROBLEM", "DOCUMENT_UPLOADED", "IMPORTANT_NOTICE", "EMERGENCY_ALERT"] },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "department": { "type": "string" },
+        "actorName": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "highPriority": { "type": "boolean" },
+        "readByEmployeeIds": { "type": "array" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "message", "department", "actorName", "istDate", "istTime", "highPriority", "readByEmployeeIds", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "EmergencyAlert": {
+      "title": "EmergencyAlert",
+      "description": "Permanent top-priority factory emergency alert record.",
+      "type": "object",
+      "properties": {
+        "emergencyType": { "type": "string", "enum": ["FIRE", "LABOUR_FIGHT", "ACCIDENT", "MACHINE_EMERGENCY", "OTHER"] },
+        "description": { "type": "string" },
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING", "MANAGEMENT"] },
+        "reporterId": { "type": "string" },
+        "reporterName": { "type": "string" },
+        "reporterRole": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESPONDING", "RESOLVED"] },
+        "acknowledgedBy": { "type": "array" },
+        "emergencyInstructions": { "type": "array" },
+        "resolvedBy": { "type": "string" },
+        "resolvedAtIst": { "type": "string" },
+        "attachmentId": { "type": "string" },
+        "attachmentName": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["emergencyType", "description", "department", "reporterId", "reporterName", "reporterRole", "istDate", "istTime", "status", "acknowledgedBy", "emergencyInstructions", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "DeviceRegistration": {
+      "title": "DeviceRegistration",
+      "description": "Authorized device join request for multi-device synchronization.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "department": { "type": "string" },
+        "role": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED"] },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authUid", "employeeId", "employeeName", "department", "role", "status", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ProductionReport": {
+      "title": "ProductionReport",
+      "description": "Daily department production report photo metadata with 6-month retention and IST midnight archive tracking.",
+      "type": "object",
+      "properties": {
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING"] },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "employeeRole": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "uploadedEpochMs": { "type": "integer" },
+        "retentionDays": { "type": "integer" },
+        "retentionUntilDateIst": { "type": "string" },
+        "retentionUntilEpochMs": { "type": "integer" },
+        "storagePath": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "fallbackPhotoId": { "type": "string" },
+        "cloudStorageBacked": { "type": "boolean" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "remarks": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "archivedAtIst": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["department", "employeeId", "employeeName", "employeeRole", "istDate", "istTime", "uploadedEpochMs", "retentionDays", "retentionUntilDateIst", "retentionUntilEpochMs", "storagePath", "cloudStorageBacked", "fileName", "mimeType", "sizeBytes", "remarks", "archived", "ownerAuthUid", "memberUids", "createdAt", "updatedAt"]
+    },
+    "ProductionReportPhoto": {
+      "title": "ProductionReportPhoto",
+      "description": "Department-isolated compressed production report JPEG backup payload.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string" },
+        "department": { "type": "string", "enum": ["PEELING", "DRYER", "PRESS", "FINISHING"] },
+        "employeeId": { "type": "string" },
+        "employeeName": { "type": "string" },
+        "istDate": { "type": "string" },
+        "istTime": { "type": "string" },
+        "fileName": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "sizeBytes": { "type": "integer" },
+        "base64Data": { "type": "string" },
+        "ownerAuthUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "department", "employeeId", "employeeName", "istDate", "istTime", "fileName", "mimeType", "sizeBytes", "base64Data", "ownerAuthUid", "memberUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/factory_meta/{metaId}": { "schema": { "$ref": "#/entities/FactoryMeta" }, "description": "Singleton factory config." },
+    "/access_codes/{codeId}": { "schema": { "$ref": "#/entities/AccessCode" }, "description": "Server-only Owner/Admin access code hashes." },
+    "/access_code_salts/{codeId}": { "schema": { "$ref": "#/entities/AccessCodeSalt" }, "description": "Salt metadata for access code proof verification." },
+    "/role_sessions/{authUid}": { "schema": { "$ref": "#/entities/RoleSession" }, "description": "Backend-verified session role." },
+    "/auth_rate_limits/{rateId}": { "schema": { "$ref": "#/entities/AuthRateLimit" }, "description": "Failed login attempt counters & lockouts." },
+    "/audit_logs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" }, "description": "Immutable factory security & operational audit log." },
+    "/employees_public/{employeeId}": { "schema": { "$ref": "#/entities/EmployeePublic" }, "description": "Non-PII staff, supervisor, and manager roster." },
+    "/employees_private/{employeeId}": { "schema": { "$ref": "#/entities/EmployeePrivate" }, "description": "PII-isolated mobile numbers." },
+    "/employee_credentials/{mobileHash}": { "schema": { "$ref": "#/entities/EmployeeCredential" }, "description": "Salted PBKDF2 password verification records." },
+    "/work_jobs/{jobId}": { "schema": { "$ref": "#/entities/WorkJob" }, "description": "Live running and completed work jobs." },
+    "/department_updates/{updateId}": { "schema": { "$ref": "#/entities/DepartmentUpdate" }, "description": "Live department updates & issues." },
+    "/instructions/{instructionId}": { "schema": { "$ref": "#/entities/Instruction" }, "description": "Owner/Manager instructions." },
+    "/documents/{docId}": { "schema": { "$ref": "#/entities/FactoryDocument" }, "description": "Uploaded files & reports." },
+    "/attachments/{attachmentId}": { "schema": { "$ref": "#/entities/AttachmentBlob" }, "description": "Cloud-synced compressed photos and PDFs." },
+    "/notifications/{notificationId}": { "schema": { "$ref": "#/entities/FactoryNotification" }, "description": "Real-time notifications." },
+    "/emergencies/{emergencyId}": { "schema": { "$ref": "#/entities/EmergencyAlert" }, "description": "Permanent emergency alert log." },
+    "/device_registrations/{authUid}": { "schema": { "$ref": "#/entities/DeviceRegistration" }, "description": "Device sync requests." },
+    "/production_reports/{reportId}": { "schema": { "$ref": "#/entities/ProductionReport" }, "description": "Daily & archived 6-month department production report records." },
+    "/production_report_photos/{photoId}": { "schema": { "$ref": "#/entities/ProductionReportPhoto" }, "description": "Department-isolated production report image payloads." }
+  }
+}

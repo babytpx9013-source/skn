@@ -1,0 +1,864 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function hasRoleSession() {
+      return isSignedIn() && exists(/databases/$(database)/documents/role_sessions/$(request.auth.uid));
+    }
+    function sessionRole() {
+      return get(/databases/$(database)/documents/role_sessions/$(request.auth.uid)).data.grantedRole;
+    }
+    function isAdminAccess() {
+      return hasRoleSession() && sessionRole() == 'ADMIN';
+    }
+    function isOwnerAccess() {
+      return hasRoleSession() && sessionRole() == 'OWNER';
+    }
+    function isOwnerOrAdmin() {
+      return isAdminAccess() || isOwnerAccess();
+    }
+    function sessionEmployeeId() {
+      return get(/databases/$(database)/documents/role_sessions/$(request.auth.uid)).data.employeeId;
+    }
+    function hasActiveEmployeeProfile() {
+      return hasRoleSession() &&
+             sessionRole() == 'EMPLOYEE' &&
+             'employeeId' in get(/databases/$(database)/documents/role_sessions/$(request.auth.uid)).data &&
+             exists(/databases/$(database)/documents/employees_public/$(sessionEmployeeId())) &&
+             get(/databases/$(database)/documents/employees_public/$(sessionEmployeeId())).data.active == true;
+    }
+    function empDepartment() {
+      return get(/databases/$(database)/documents/employees_public/$(sessionEmployeeId())).data.department;
+    }
+    function empRole() {
+      return get(/databases/$(database)/documents/employees_public/$(sessionEmployeeId())).data.role;
+    }
+    function isActiveAuthorizedUser() {
+      return isSignedIn() && (
+        isOwnerOrAdmin() ||
+        !hasRoleSession() ||
+        sessionRole() != 'EMPLOYEE' ||
+        !('employeeId' in get(/databases/$(database)/documents/role_sessions/$(request.auth.uid)).data) ||
+        hasActiveEmployeeProfile()
+      );
+    }
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+    function isValidMemberUids(list) {
+      return list is list &&
+             list.size() >= 1 &&
+             list.size() <= 50 &&
+             request.auth.uid in list &&
+             list[0] is string;
+    }
+    function isValidStringList(list, maxLen) {
+      return list is list &&
+             list.size() <= maxLen &&
+             (list.size() == 0 || list[0] is string);
+    }
+    function isProductionDept(dept) {
+      return dept in ['PEELING', 'DRYER', 'PRESS', 'FINISHING'];
+    }
+    function isAnyDept(dept) {
+      return dept in ['PEELING', 'DRYER', 'PRESS', 'FINISHING', 'MANAGEMENT'];
+    }
+    function isStaffOrManagerRole(role) {
+      return role in ['STAFF', 'SUPERVISOR', 'MANAGER'];
+    }
+    function isApprovalStatus(status) {
+      return status in ['PENDING', 'APPROVED', 'REJECTED', 'SUSPENDED', 'DEACTIVATED', 'TERMINATED'];
+    }
+
+    // 3. Entity Validation Helpers
+    function isValidFactoryMeta(data) {
+      return isValidString(data.factoryName, 2, 100) &&
+             isValidString(data.adminAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             (!('legacyOwnersPurged' in data) || data.legacyOwnersPurged is bool) &&
+             (!('allowSelfRegistration' in data) || data.allowSelfRegistration is bool) &&
+             (!('maxLoginAttempts' in data) || (data.maxLoginAttempts is int && data.maxLoginAttempts >= 3 && data.maxLoginAttempts <= 15)) &&
+             (!('lockoutSeconds' in data) || (data.lockoutSeconds is int && data.lockoutSeconds >= 30 && data.lockoutSeconds <= 900)) &&
+             (!('shiftNotice' in data) || isValidString(data.shiftNotice, 0, 300)) &&
+             (!('reportRetentionDays' in data) || (data.reportRetentionDays is int && data.reportRetentionDays >= 180 && data.reportRetentionDays <= 1095)) &&
+             (!('autoArchiveEnabled' in data) || data.autoArchiveEnabled is bool) &&
+             (!('lastAutoArchiveIstDate' in data) || isValidString(data.lastAutoArchiveIstDate, 0, 20)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccessCode(data) {
+      return data.codeId in ['owner', 'admin'] &&
+             isValidString(data.codeHash, 32, 128) &&
+             isValidString(data.salt, 12, 128) &&
+             isValidString(data.updatedBy, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccessCodeSalt(data) {
+      return data.codeId in ['owner', 'admin'] &&
+             isValidString(data.salt, 12, 128) &&
+             data.configured is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRoleSession(data) {
+      return isValidString(data.authUid, 1, 128) &&
+             data.grantedRole in ['OWNER', 'ADMIN', 'EMPLOYEE'] &&
+             isValidString(data.displayName, 2, 80) &&
+             (!('employeeId' in data) || isValidString(data.employeeId, 1, 128)) &&
+             (!('submittedHash' in data) || isValidString(data.submittedHash, 32, 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRateLimit(data) {
+      return isValidString(data.rateId, 1, 128) &&
+             data.failedAttempts is int &&
+             data.failedAttempts >= 0 &&
+             data.failedAttempts <= 100 &&
+             data.lockedUntilEpochMs is int &&
+             data.lockedUntilEpochMs >= 0 &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return isValidString(data.actionType, 2, 60) &&
+             isValidString(data.actorName, 2, 80) &&
+             isValidString(data.actorRole, 2, 40) &&
+             isValidString(data.targetName, 1, 120) &&
+             isValidString(data.details, 2, 500) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidEmployeePublic(data) {
+      return isValidString(data.fullName, 2, 80) &&
+             isAnyDept(data.department) &&
+             isStaffOrManagerRole(data.role) &&
+             data.active is bool &&
+             isApprovalStatus(data.approvalStatus) &&
+             (!('terminationReason' in data) || isValidString(data.terminationReason, 0, 400)) &&
+             (!('terminatedBy' in data) || isValidString(data.terminatedBy, 1, 100)) &&
+             (!('terminatedAtIst' in data) || isValidString(data.terminatedAtIst, 4, 30)) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmployeePrivate(data) {
+      return isValidString(data.employeeId, 1, 128) &&
+             data.mobileNumber is string &&
+             data.mobileNumber.size() >= 10 &&
+             data.mobileNumber.size() <= 15 &&
+             data.mobileNumber.matches('^[0-9+]+$') &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmployeeCredential(data) {
+      return isValidString(data.employeeId, 1, 128) &&
+             isValidString(data.fullName, 2, 80) &&
+             isAnyDept(data.department) &&
+             isStaffOrManagerRole(data.role) &&
+             data.active is bool &&
+             isApprovalStatus(data.approvalStatus) &&
+             isValidString(data.passwordHash, 16, 256) &&
+             isValidString(data.passwordSalt, 12, 128) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkJob(data) {
+      return isProductionDept(data.department) &&
+             isValidString(data.workTitle, 2, 140) &&
+             (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
+             isValidString(data.supervisorName, 2, 80) &&
+             isValidString(data.staffWorking, 1, 300) &&
+             isValidString(data.employeeId, 1, 128) &&
+             isValidString(data.employeeName, 2, 80) &&
+             data.status in ['RUNNING', 'COMPLETED'] &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.startTimeIst, 4, 20) &&
+             (!('endTimeIst' in data) || isValidString(data.endTimeIst, 4, 20)) &&
+             data.startEpochMs is int &&
+             data.startEpochMs > 0 &&
+             (!('endEpochMs' in data) || (data.endEpochMs is int && data.endEpochMs >= data.startEpochMs)) &&
+             (!('durationMinutes' in data) || (data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 100000)) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDepartmentUpdate(data) {
+      return isProductionDept(data.department) &&
+             data.category in ['WORK_UPDATE', 'MACHINE_PROBLEM', 'PRODUCTION_PROBLEM', 'MANPOWER_SHORTAGE', 'MATERIAL_SHORTAGE', 'IMPORTANT_NOTICE', 'MEDIA_DOCUMENT'] &&
+             isValidString(data.title, 2, 140) &&
+             isValidString(data.description, 2, 1500) &&
+             isValidString(data.employeeId, 1, 128) &&
+             isValidString(data.employeeName, 2, 80) &&
+             isValidString(data.employeeRole, 2, 40) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             (!('attachmentId' in data) || isValidString(data.attachmentId, 1, 128)) &&
+             (!('attachmentName' in data) || isValidString(data.attachmentName, 1, 180)) &&
+             (!('attachmentType' in data) || data.attachmentType in ['PHOTO', 'VIDEO', 'PDF', 'REPORT']) &&
+             (!('attachmentSizeBytes' in data) || (data.attachmentSizeBytes is int && data.attachmentSizeBytes >= 0)) &&
+             data.cloudHosted is bool &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInstruction(data) {
+      return isProductionDept(data.department) &&
+             isValidString(data.senderId, 1, 128) &&
+             isValidString(data.senderName, 2, 80) &&
+             isValidString(data.senderRole, 2, 40) &&
+             isValidString(data.title, 2, 140) &&
+             isValidString(data.details, 2, 1500) &&
+             data.priority in ['NORMAL', 'HIGH', 'URGENT'] &&
+             data.status in ['PENDING', 'RECEIVED', 'IN_PROGRESS', 'COMPLETED'] &&
+             (!('acknowledgedBy' in data) || isValidString(data.acknowledgedBy, 1, 120)) &&
+             (!('acknowledgedAtIst' in data) || isValidString(data.acknowledgedAtIst, 4, 30)) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFactoryDocument(data) {
+      return isValidString(data.title, 2, 140) &&
+             data.docCategory in ['PHOTO', 'VIDEO', 'PDF_DOCUMENT', 'PRODUCTION_REPORT', 'MACHINE_MAINTENANCE', 'OTHER'] &&
+             isAnyDept(data.department) &&
+             isValidString(data.uploaderId, 1, 128) &&
+             isValidString(data.uploaderName, 2, 80) &&
+             isValidString(data.fileName, 1, 180) &&
+             isValidString(data.mimeType, 3, 120) &&
+             data.sizeBytes is int &&
+             data.sizeBytes >= 0 &&
+             (!('attachmentId' in data) || isValidString(data.attachmentId, 1, 128)) &&
+             data.cloudHosted is bool &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             (!('notes' in data) || isValidString(data.notes, 0, 500)) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttachmentBlob(data) {
+      return isAnyDept(data.department) &&
+             isValidString(data.uploaderId, 1, 128) &&
+             isValidString(data.uploaderName, 2, 80) &&
+             isValidString(data.fileName, 1, 180) &&
+             isValidString(data.mimeType, 3, 120) &&
+             data.sizeBytes is int &&
+             data.sizeBytes >= 0 &&
+             data.sizeBytes <= 600000 &&
+             isValidString(data.base64Data, 4, 800000) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.type in ['JOB_STARTED', 'JOB_COMPLETED', 'SUPERVISOR_UPDATE', 'OWNER_INSTRUCTION', 'MACHINE_PROBLEM', 'DOCUMENT_UPLOADED', 'IMPORTANT_NOTICE', 'EMERGENCY_ALERT'] &&
+             isValidString(data.title, 2, 160) &&
+             isValidString(data.message, 2, 600) &&
+             isAnyDept(data.department) &&
+             isValidString(data.actorName, 2, 80) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             data.highPriority is bool &&
+             isValidStringList(data.readByEmployeeIds, 100) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmergency(data) {
+      return data.emergencyType in ['FIRE', 'LABOUR_FIGHT', 'ACCIDENT', 'MACHINE_EMERGENCY', 'OTHER'] &&
+             isValidString(data.description, 0, 500) &&
+             isAnyDept(data.department) &&
+             isValidString(data.reporterId, 1, 128) &&
+             isValidString(data.reporterName, 2, 80) &&
+             isValidString(data.reporterRole, 2, 40) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             data.status in ['ACTIVE', 'RESPONDING', 'RESOLVED'] &&
+             isValidStringList(data.acknowledgedBy, 30) &&
+             isValidStringList(data.emergencyInstructions, 20) &&
+             (!('resolvedBy' in data) || isValidString(data.resolvedBy, 1, 120)) &&
+             (!('resolvedAtIst' in data) || isValidString(data.resolvedAtIst, 4, 30)) &&
+             (!('attachmentId' in data) || isValidString(data.attachmentId, 1, 128)) &&
+             (!('attachmentName' in data) || isValidString(data.attachmentName, 1, 180)) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeviceRegistration(data) {
+      return isValidString(data.authUid, 1, 128) &&
+             isValidString(data.employeeId, 1, 128) &&
+             isValidString(data.employeeName, 2, 80) &&
+             isAnyDept(data.department) &&
+             isStaffOrManagerRole(data.role) &&
+             data.status in ['PENDING', 'APPROVED'] &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProductionReport(data) {
+      return isProductionDept(data.department) &&
+             isValidString(data.employeeId, 1, 128) &&
+             isValidString(data.employeeName, 2, 80) &&
+             isValidString(data.employeeRole, 2, 40) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             data.uploadedEpochMs is int &&
+             data.uploadedEpochMs > 0 &&
+             data.retentionDays is int &&
+             data.retentionDays >= 180 &&
+             data.retentionDays <= 1095 &&
+             isValidString(data.retentionUntilDateIst, 8, 20) &&
+             data.retentionUntilEpochMs is int &&
+             data.retentionUntilEpochMs >= data.uploadedEpochMs + 15552000000 &&
+             isValidString(data.storagePath, 5, 260) &&
+             (!('downloadUrl' in data) || isValidString(data.downloadUrl, 8, 1024)) &&
+             (!('fallbackPhotoId' in data) || isValidString(data.fallbackPhotoId, 1, 128)) &&
+             data.cloudStorageBacked is bool &&
+             isValidString(data.fileName, 1, 180) &&
+             isValidString(data.mimeType, 3, 120) &&
+             data.sizeBytes is int &&
+             data.sizeBytes > 0 &&
+             data.sizeBytes <= 5242880 &&
+             isValidString(data.remarks, 0, 500) &&
+             data.archived is bool &&
+             (!('archivedAtIst' in data) || isValidString(data.archivedAtIst, 4, 40)) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProductionReportPhoto(data) {
+      return isValidString(data.reportId, 1, 128) &&
+             isProductionDept(data.department) &&
+             isValidString(data.employeeId, 1, 128) &&
+             isValidString(data.employeeName, 2, 80) &&
+             isValidString(data.istDate, 8, 20) &&
+             isValidString(data.istTime, 4, 20) &&
+             isValidString(data.fileName, 1, 180) &&
+             isValidString(data.mimeType, 3, 120) &&
+             data.sizeBytes is int &&
+             data.sizeBytes > 0 &&
+             data.sizeBytes <= 600000 &&
+             isValidString(data.base64Data, 4, 800000) &&
+             isValidString(data.ownerAuthUid, 1, 128) &&
+             isValidMemberUids(data.memberUids) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // 4. Collection Rules
+
+    match /factory_meta/{metaId} {
+      allow get: if isSignedIn() && metaId == 'config';
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       metaId == 'config' &&
+                       isValidFactoryMeta(incoming()) &&
+                       incoming().adminAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['factoryName', 'adminAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['factoryName', 'adminAuthUid', 'memberUids', 'legacyOwnersPurged', 'allowSelfRegistration', 'maxLoginAttempts', 'lockoutSeconds', 'shiftNotice', 'reportRetentionDays', 'autoArchiveEnabled', 'lastAutoArchiveIstDate', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+                       isValidFactoryMeta(incoming()) &&
+                       metaId == 'config' &&
+                       isOwnerOrAdmin() &&
+                       incoming().adminAuthUid == existing().adminAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['factoryName', 'memberUids', 'legacyOwnersPurged', 'allowSelfRegistration', 'maxLoginAttempts', 'lockoutSeconds', 'shiftNotice', 'reportRetentionDays', 'autoArchiveEnabled', 'lastAutoArchiveIstDate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Secret code hashes: NEVER readable by clients
+    match /access_codes/{codeId} {
+      allow read: if false;
+      allow create: if isSignedIn() &&
+                       codeId in ['owner', 'admin'] &&
+                       isValidAccessCode(incoming()) &&
+                       incoming().codeId == codeId &&
+                       incoming().keys().hasAll(['codeId', 'codeHash', 'salt', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['codeId', 'codeHash', 'salt', 'updatedBy', 'createdAt', 'updatedAt']) &&
+                       (!exists(/databases/$(database)/documents/access_codes/$(codeId)) || isAdminAccess());
+      allow update: if isSignedIn() &&
+                       codeId in ['owner', 'admin'] &&
+                       isValidAccessCode(incoming()) &&
+                       isAdminAccess() &&
+                       incoming().codeId == existing().codeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['codeHash', 'salt', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Public salts for hash proof calculation (no secret hash stored here)
+    match /access_code_salts/{codeId} {
+      allow get: if isSignedIn() && codeId in ['owner', 'admin'];
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       codeId in ['owner', 'admin'] &&
+                       isValidAccessCodeSalt(incoming()) &&
+                       incoming().codeId == codeId &&
+                       incoming().keys().hasAll(['codeId', 'salt', 'configured', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['codeId', 'salt', 'configured', 'createdAt', 'updatedAt']) &&
+                       (!exists(/databases/$(database)/documents/access_code_salts/$(codeId)) || isAdminAccess());
+      allow update: if isSignedIn() &&
+                       codeId in ['owner', 'admin'] &&
+                       isValidAccessCodeSalt(incoming()) &&
+                       isAdminAccess() &&
+                       incoming().codeId == existing().codeId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['salt', 'configured', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // Backend-verified active session role: OWNER & ADMIN strictly require matching secret hash in /access_codes
+    match /role_sessions/{authUid} {
+      allow get: if isSignedIn() && isValidId(authUid) && (request.auth.uid == authUid || isAdminAccess());
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               isValidId(authUid) &&
+                               request.auth.uid == authUid &&
+                               isValidRoleSession(incoming()) &&
+                               incoming().authUid == request.auth.uid &&
+                               incoming().keys().hasAll(['authUid', 'grantedRole', 'displayName', 'createdAt', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['authUid', 'grantedRole', 'displayName', 'employeeId', 'submittedHash', 'createdAt', 'updatedAt']) &&
+                               (
+                                 incoming().grantedRole == 'EMPLOYEE' ||
+                                 (incoming().grantedRole == 'OWNER' &&
+                                  'submittedHash' in incoming() &&
+                                  incoming().submittedHash == get(/databases/$(database)/documents/access_codes/owner).data.codeHash) ||
+                                 (incoming().grantedRole == 'ADMIN' &&
+                                  'submittedHash' in incoming() &&
+                                  incoming().submittedHash == get(/databases/$(database)/documents/access_codes/admin).data.codeHash)
+                               );
+      allow delete: if isSignedIn() && isValidId(authUid) && request.auth.uid == authUid;
+    }
+
+    match /auth_rate_limits/{rateId} {
+      allow get: if isSignedIn() && isValidId(rateId) && (existing().ownerAuthUid == request.auth.uid || isAdminAccess());
+      allow list: if false;
+      allow create: if isSignedIn() &&
+                       isValidId(rateId) &&
+                       isValidRateLimit(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().rateId == rateId &&
+                       incoming().keys().hasAll(['rateId', 'failedAttempts', 'lockedUntilEpochMs', 'ownerAuthUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['rateId', 'failedAttempts', 'lockedUntilEpochMs', 'ownerAuthUid', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+                       isValidId(rateId) &&
+                       isValidRateLimit(incoming()) &&
+                       (existing().ownerAuthUid == request.auth.uid || isAdminAccess()) &&
+                       incoming().rateId == existing().rateId &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['failedAttempts', 'lockedUntilEpochMs', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(rateId) && isAdminAccess();
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['actionType', 'actorName', 'actorRole', 'targetName', 'details', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actionType', 'actorName', 'actorRole', 'targetName', 'details', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt']);
+      allow update, delete: if false;
+    }
+
+    match /employees_public/{employeeId} {
+      allow get: if isSignedIn() && isValidId(employeeId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isSignedIn() &&
+                       isValidId(employeeId) &&
+                       isValidEmployeePublic(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['fullName', 'department', 'role', 'active', 'approvalStatus', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['fullName', 'department', 'role', 'active', 'approvalStatus', 'terminationReason', 'terminatedBy', 'terminatedAtIst', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (incoming().active == false && incoming().approvalStatus == 'PENDING' && isStaffOrManagerRole(incoming().role))
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(employeeId) &&
+                       isValidEmployeePublic(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'department', 'role', 'active', 'approvalStatus', 'terminationReason', 'terminatedBy', 'terminatedAtIst', 'memberUids', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(employeeId) && isOwnerOrAdmin();
+    }
+
+    match /employees_private/{employeeId} {
+      allow get: if isSignedIn() && isValidId(employeeId) && (isOwnerOrAdmin() || existing().ownerAuthUid == request.auth.uid);
+      allow list: if isSignedIn() && (isOwnerOrAdmin() || resource.data.ownerAuthUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(employeeId) &&
+                       isValidEmployeePrivate(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().employeeId == employeeId &&
+                       incoming().keys().hasAll(['employeeId', 'mobileNumber', 'ownerAuthUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['employeeId', 'mobileNumber', 'ownerAuthUid', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+                       isValidId(employeeId) &&
+                       isValidEmployeePrivate(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().employeeId == existing().employeeId &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['mobileNumber', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(employeeId) && isOwnerOrAdmin();
+    }
+
+    match /employee_credentials/{mobileHash} {
+      allow get: if isSignedIn() && isValidId(mobileHash);
+      allow list: if isOwnerOrAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(mobileHash) &&
+                       isValidEmployeeCredential(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['employeeId', 'fullName', 'department', 'role', 'active', 'approvalStatus', 'passwordHash', 'passwordSalt', 'ownerAuthUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['employeeId', 'fullName', 'department', 'role', 'active', 'approvalStatus', 'passwordHash', 'passwordSalt', 'ownerAuthUid', 'createdAt', 'updatedAt']) &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (incoming().active == false && incoming().approvalStatus == 'PENDING' && isStaffOrManagerRole(incoming().role))
+                       );
+      allow update: if isSignedIn() &&
+                       isValidId(mobileHash) &&
+                       isValidEmployeeCredential(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().employeeId == existing().employeeId &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'department', 'role', 'active', 'approvalStatus', 'passwordHash', 'passwordSalt', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(mobileHash) && isOwnerOrAdmin();
+    }
+
+    match /work_jobs/{jobId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(jobId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(jobId) &&
+                       isValidWorkJob(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().status == 'RUNNING' &&
+                       incoming().keys().hasAll(['department', 'workTitle', 'supervisorName', 'staffWorking', 'employeeId', 'employeeName', 'status', 'istDate', 'startTimeIst', 'startEpochMs', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['department', 'workTitle', 'notes', 'supervisorName', 'staffWorking', 'employeeId', 'employeeName', 'status', 'istDate', 'startTimeIst', 'endTimeIst', 'startEpochMs', 'endEpochMs', 'durationMinutes', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(jobId) &&
+                       isValidWorkJob(incoming()) &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().department == existing().department &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdminAccess() ||
+                         (isOwnerOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+                         (
+                           (isOwnerAccess() || request.auth.uid in existing().memberUids) &&
+                           existing().status != 'COMPLETED' &&
+                           (
+                             (incoming().status == 'RUNNING' &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['workTitle', 'notes', 'supervisorName', 'staffWorking', 'updatedAt'])) ||
+                             (incoming().status == 'COMPLETED' &&
+                              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'endTimeIst', 'endEpochMs', 'durationMinutes', 'notes', 'updatedAt']))
+                           )
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(jobId) && isAdminAccess();
+    }
+
+    match /department_updates/{updateId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(updateId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(updateId) &&
+                       isValidDepartmentUpdate(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['department', 'category', 'title', 'description', 'employeeId', 'employeeName', 'employeeRole', 'istDate', 'istTime', 'cloudHosted', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['department', 'category', 'title', 'description', 'employeeId', 'employeeName', 'employeeRole', 'istDate', 'istTime', 'attachmentId', 'attachmentName', 'attachmentType', 'attachmentSizeBytes', 'cloudHosted', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(updateId) &&
+                       isValidDepartmentUpdate(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(updateId) && isAdminAccess();
+    }
+
+    match /instructions/{instructionId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(instructionId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(instructionId) &&
+                       isValidInstruction(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['department', 'senderId', 'senderName', 'senderRole', 'title', 'details', 'priority', 'status', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['department', 'senderId', 'senderName', 'senderRole', 'title', 'details', 'priority', 'status', 'acknowledgedBy', 'acknowledgedAtIst', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(instructionId) &&
+                       isValidInstruction(incoming()) &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().department == existing().department &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdminAccess() ||
+                         (isOwnerOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+                         (
+                           (isOwnerAccess() || request.auth.uid in existing().memberUids) &&
+                           existing().status != 'COMPLETED' &&
+                           incoming().status in ['RECEIVED', 'IN_PROGRESS', 'COMPLETED'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedBy', 'acknowledgedAtIst', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(instructionId) && isAdminAccess();
+    }
+
+    match /documents/{docId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(docId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(docId) &&
+                       isValidFactoryDocument(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'docCategory', 'department', 'uploaderId', 'uploaderName', 'fileName', 'mimeType', 'sizeBytes', 'cloudHosted', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'docCategory', 'department', 'uploaderId', 'uploaderName', 'fileName', 'mimeType', 'sizeBytes', 'attachmentId', 'cloudHosted', 'istDate', 'istTime', 'notes', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(docId) &&
+                       isValidFactoryDocument(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(docId) && isAdminAccess();
+    }
+
+    match /attachments/{attachmentId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(attachmentId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(attachmentId) &&
+                       isValidAttachmentBlob(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['department', 'uploaderId', 'uploaderName', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt']) &&
+                       incoming().keys().hasOnly(['department', 'uploaderId', 'uploaderName', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'istDate', 'istTime', 'ownerAuthUid', 'memberUids', 'createdAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(attachmentId) &&
+                       isValidAttachmentBlob(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+      allow delete: if isSignedIn() && isValidId(attachmentId) && isAdminAccess();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(notificationId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['type', 'title', 'message', 'department', 'actorName', 'istDate', 'istTime', 'highPriority', 'readByEmployeeIds', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['type', 'title', 'message', 'department', 'actorName', 'istDate', 'istTime', 'highPriority', 'readByEmployeeIds', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(notificationId) &&
+                       isValidNotification(incoming()) &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['readByEmployeeIds', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(notificationId) && isAdminAccess();
+    }
+
+    match /emergencies/{emergencyId} {
+      allow get: if isActiveAuthorizedUser() && isValidId(emergencyId) && (isOwnerOrAdmin() || request.auth.uid in existing().memberUids);
+      allow list: if isActiveAuthorizedUser() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isActiveAuthorizedUser() &&
+                       isValidId(emergencyId) &&
+                       isValidEmergency(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().keys().hasAll(['emergencyType', 'description', 'department', 'reporterId', 'reporterName', 'reporterRole', 'istDate', 'istTime', 'status', 'acknowledgedBy', 'emergencyInstructions', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['emergencyType', 'description', 'department', 'reporterId', 'reporterName', 'reporterRole', 'istDate', 'istTime', 'status', 'acknowledgedBy', 'emergencyInstructions', 'resolvedBy', 'resolvedAtIst', 'attachmentId', 'attachmentName', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isActiveAuthorizedUser() &&
+                       isValidId(emergencyId) &&
+                       isValidEmergency(incoming()) &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().department == existing().department &&
+                       incoming().emergencyType == existing().emergencyType &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (
+                           request.auth.uid in existing().memberUids &&
+                           existing().status != 'RESOLVED' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedBy', 'emergencyInstructions', 'resolvedBy', 'resolvedAtIst', 'updatedAt'])
+                         )
+                       );
+      allow delete: if false;
+    }
+
+    match /device_registrations/{authUid} {
+      allow get: if isSignedIn() && isValidId(authUid) && (isOwnerOrAdmin() || request.auth.uid == authUid || request.auth.uid in existing().memberUids);
+      allow list: if isSignedIn() && (isOwnerOrAdmin() || request.auth.uid in resource.data.memberUids);
+      allow create: if isSignedIn() &&
+                       isValidId(authUid) &&
+                       isValidDeviceRegistration(incoming()) &&
+                       request.auth.uid == authUid &&
+                       incoming().authUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['authUid', 'employeeId', 'employeeName', 'department', 'role', 'status', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['authUid', 'employeeId', 'employeeName', 'department', 'role', 'status', 'memberUids', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() &&
+                       isValidId(authUid) &&
+                       isValidDeviceRegistration(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().authUid == existing().authUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'memberUids', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(authUid) && isAdminAccess();
+    }
+
+    match /production_reports/{reportId} {
+      allow get: if isValidId(reportId) && (
+        isOwnerOrAdmin() ||
+        (
+          hasActiveEmployeeProfile() &&
+          request.auth.uid in existing().memberUids &&
+          (empRole() == 'MANAGER' || existing().department == empDepartment())
+        )
+      );
+      allow list: if isOwnerOrAdmin() ||
+                     (
+                       hasActiveEmployeeProfile() &&
+                       request.auth.uid in resource.data.memberUids &&
+                       (empRole() == 'MANAGER' || resource.data.department == empDepartment())
+                     );
+      allow create: if isValidId(reportId) &&
+                       isValidProductionReport(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().archived == false &&
+                       incoming().keys().hasAll(['department', 'employeeId', 'employeeName', 'employeeRole', 'istDate', 'istTime', 'uploadedEpochMs', 'retentionDays', 'retentionUntilDateIst', 'retentionUntilEpochMs', 'storagePath', 'cloudStorageBacked', 'fileName', 'mimeType', 'sizeBytes', 'remarks', 'archived', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['department', 'employeeId', 'employeeName', 'employeeRole', 'istDate', 'istTime', 'uploadedEpochMs', 'retentionDays', 'retentionUntilDateIst', 'retentionUntilEpochMs', 'storagePath', 'downloadUrl', 'fallbackPhotoId', 'cloudStorageBacked', 'fileName', 'mimeType', 'sizeBytes', 'remarks', 'archived', 'archivedAtIst', 'ownerAuthUid', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (
+                           hasActiveEmployeeProfile() &&
+                           incoming().employeeId == sessionEmployeeId() &&
+                           (empRole() == 'MANAGER' || incoming().department == empDepartment())
+                         )
+                       );
+      allow update: if isValidId(reportId) &&
+                       isValidProductionReport(incoming()) &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (isOwnerOrAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt'])) ||
+                         (
+                           (isOwnerOrAdmin() || hasActiveEmployeeProfile()) &&
+                           existing().archived == false &&
+                           incoming().archived == true &&
+                           'archivedAtIst' in incoming() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'archivedAtIst', 'updatedAt'])
+                         )
+                       );
+      allow delete: if isSignedIn() && isValidId(reportId) && isOwnerOrAdmin() && existing().archived == true;
+    }
+
+    match /production_report_photos/{photoId} {
+      allow get: if isValidId(photoId) && (
+        isOwnerOrAdmin() ||
+        (
+          hasActiveEmployeeProfile() &&
+          request.auth.uid in existing().memberUids &&
+          (empRole() == 'MANAGER' || existing().department == empDepartment())
+        )
+      );
+      allow list: if isOwnerOrAdmin() ||
+                     (
+                       hasActiveEmployeeProfile() &&
+                       request.auth.uid in resource.data.memberUids &&
+                       (empRole() == 'MANAGER' || resource.data.department == empDepartment())
+                     );
+      allow create: if isValidId(photoId) &&
+                       isValidProductionReportPhoto(incoming()) &&
+                       incoming().ownerAuthUid == request.auth.uid &&
+                       incoming().keys().hasAll(['reportId', 'department', 'employeeId', 'employeeName', 'istDate', 'istTime', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'ownerAuthUid', 'memberUids', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reportId', 'department', 'employeeId', 'employeeName', 'istDate', 'istTime', 'fileName', 'mimeType', 'sizeBytes', 'base64Data', 'ownerAuthUid', 'memberUids', 'createdAt']) &&
+                       (
+                         isOwnerOrAdmin() ||
+                         (
+                           hasActiveEmployeeProfile() &&
+                           incoming().employeeId == sessionEmployeeId() &&
+                           (empRole() == 'MANAGER' || incoming().department == empDepartment())
+                         )
+                       );
+      allow update: if isValidId(photoId) &&
+                       isValidProductionReportPhoto(incoming()) &&
+                       isOwnerOrAdmin() &&
+                       incoming().ownerAuthUid == existing().ownerAuthUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['memberUids']);
+      allow delete: if isSignedIn() && isValidId(photoId) && isOwnerOrAdmin();
+    }
+  }
+}
